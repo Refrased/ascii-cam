@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII Cam by Refrased — your webcam, but ASCII</title>
+<meta name="description" content="Drop a video or use your webcam and watch every pixel get retyped live, character by character. 100% local, free forever.">
+<meta property="og:title" content="ASCII Cam by Refrased — your webcam, but ASCII.">
+<meta property="og:description" content="Every pixel, retyped live. 100% local — nothing is uploaded, ever. Free forever.">
+<meta property="og:image" content="https://refrased.dev/og-ascii.jpg">
+<meta property="og:url" content="https://refrased.dev/ascii">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230a0a0b'/%3E%3Ctext x='50' y='68' font-size='56' text-anchor='middle' fill='%234ade80' font-family='monospace' font-weight='bold'%3E@%3C/text%3E%3C/svg%3E">
+<style>
+  :root{--acc:#4ade80;--bg:#0a0a0b;--bone:#f5f2ec;--ash:#8e8b84}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--bone);font-family:Inter,system-ui,-apple-system,sans-serif;min-height:100vh}
+  .glow{position:fixed;inset:0;pointer-events:none;background:radial-gradient(600px 400px at 50% 18%,rgba(74,222,128,.14),transparent 70%)}
+  main{position:relative;max-width:960px;margin:0 auto;padding:48px 20px 64px;text-align:center}
+  .brand{letter-spacing:.35em;font-size:12px;color:var(--ash)} .brand b{color:var(--bone)} .brand i{color:var(--acc);font-style:normal}
+  h1{font-size:clamp(40px,7vw,72px);margin:18px 0 8px;font-weight:800;letter-spacing:-.02em}
+  h1 em{font-family:Georgia,serif;font-style:italic;font-weight:400;color:var(--acc)}
+  .lede{color:var(--ash);max-width:560px;margin:0 auto}
+  .card{margin-top:40px;border:1px solid rgba(255,255,255,.1);border-radius:24px;padding:28px;background:linear-gradient(135deg,rgba(255,255,255,.04),transparent)}
+  .row{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center}
+  .btn{border-radius:999px;font-weight:600;padding:12px 24px;cursor:pointer;font-size:14px;border:1px solid rgba(255,255,255,.2);background:transparent;color:var(--bone)}
+  .btn:hover{border-color:var(--acc)} .btn.primary{background:var(--bone);color:#0a0a0b;border:none}
+  .btn.primary:hover{background:var(--acc)} .btn.rec{background:#ef4444;color:#fff;border:none}
+  .controls{margin-top:24px;gap:16px 32px;font-size:14px;color:var(--ash)}
+  label{display:flex;align-items:center;gap:12px} input[type=range]{accent-color:var(--acc)}
+  select{background:#101012;border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:8px 16px;color:var(--bone)}
+  canvas{max-width:100%;height:auto;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:#050506;margin-top:28px;display:none}
+  canvas.on{display:block;margin-left:auto;margin-right:auto}
+  #status{margin-top:20px;font-family:ui-monospace,monospace;font-size:14px;color:var(--ash)}
+  footer{margin-top:40px;color:var(--ash);font-size:13px} footer a{color:var(--acc)}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<main>
+  <div class="brand"><b>REFRASED</b><i>.</i> &nbsp;ASCII CAM</div>
+  <h1>your webcam, but <em>ASCII.</em></h1>
+  <p class="lede">Drop a video or use your webcam and watch it become animated pixels. Everything runs locally — nothing is uploaded, ever.</p>
+  <div class="card">
+    <div class="row">
+      <label class="btn primary">Upload video / image<input id="file" type="file" accept="video/*,image/*" class="hidden"></label>
+      <button class="btn" id="cam">Use webcam</button>
+      <button class="btn hidden" id="record">Record video</button>
+      <button class="btn hidden" id="save">Save PNG</button>
+      <button class="btn hidden" id="stop">Stop</button>
+    </div>
+    <div class="row controls">
+      <label>Detail <input type="range" id="cols" min="60" max="260" value="160"><span id="colsVal">160</span></label>
+      <label>Style <select id="style"><option value="color">Colour pixels</option><option value="mono">Mono ASCII</option><option value="blocks">Blocks</option></select></label>
+      <label>Speed <input type="range" id="speed" min="0.25" max="2" step="0.25" value="1"><span id="speedVal">1×</span></label>
+      <label><input type="checkbox" id="invert"> Invert</label>
+    </div>
+    <canvas id="cv" width="880" height="300"></canvas>
+    <div id="status">Pick a video to start. Eyes close-ups look best.</div>
+  </div>
+  <footer>Free forever · <a href="https://refrased.dev/ascii">refrased.dev/ascii</a> · <a href="https://github.com/Refrased/ascii-cam">GitHub</a></footer>
+</main>
+<video id="vid" muted loop playsinline class="hidden"></video>
+<script>
+// Dense-to-sparse ramp tuned for monospace rendering (70 characters)
+const RAMP = ' .\'`^",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$';
+const $ = id => document.getElementById(id);
+const cv = $('cv'), vid = $('vid'), status = $('status');
+let img = null, stream = null, raf = 0, rec = null;
+const st = { on:false, src:null, cols:160, style:'color', invert:false, contrast:1.15 };
+
+function setRunning(on){
+  ['record','save','stop'].forEach(id => $(id).classList.toggle('hidden', !on));
+  cv.classList.toggle('on', on);
+}
+function stop(){
+  st.on = false; cancelAnimationFrame(raf); vid.pause();
+  stream?.getTracks().forEach(t => t.stop()); stream = null; setRunning(false);
+}
+function draw(){
+  if (!st.on) return;
+  raf = requestAnimationFrame(draw);
+  const isImg = st.src === 'image';
+  const src = isImg ? img : vid;
+  const sw = isImg ? src?.naturalWidth : src?.videoWidth;
+  const sh = isImg ? src?.naturalHeight : src?.videoHeight;
+  if (!sw || !sh || (!isImg && src.readyState < 2)) return;
+  const colsN = st.cols;
+  // Character cells are ~0.55 as wide as tall; correct so faces aren't stretched
+  const rows = Math.max(10, Math.round(colsN * (sh / sw) * 0.55));
+  const off = draw.off || (draw.off = document.createElement('canvas'));
+  off.width = colsN; off.height = rows;
+  const ox = off.getContext('2d', { willReadFrequently:true });
+  ox.drawImage(src, 0, 0, colsN, rows);
+  const d = ox.getImageData(0, 0, colsN, rows).data;
+  const FONT = 14, x = cv.getContext('2d');
+  x.font = `bold ${FONT}px "Courier New", monospace`;
+  const cw = x.measureText('M').width, ch = FONT;
+  const wantW = Math.ceil(colsN * cw), wantH = Math.ceil(rows * ch);
+  if (cv.width !== wantW || cv.height !== wantH) { cv.width = wantW; cv.height = wantH; }
+  x.font = `bold ${FONT}px "Courier New", monospace`;
+  x.textBaseline = 'top'; x.fillStyle = '#050506'; x.fillRect(0, 0, cv.width, cv.height);
+  for (let j = 0; j < rows; j++) for (let i = 0; i < colsN; i++) {
+    const k = (j * colsN + i) * 4;
+    let r = d[k], g = d[k+1], b = d[k+2];
+    const avg = (r + g + b) / 3; // saturation lift so colour mode pops
+    r = Math.max(0, Math.min(255, avg + (r - avg) * 1.45));
+    g = Math.max(0, Math.min(255, avg + (g - avg) * 1.45));
+    b = Math.max(0, Math.min(255, avg + (b - avg) * 1.45));
+    let lum = (0.2126*r + 0.7152*g + 0.0722*b) / 255;
+    lum = Math.pow(lum, 0.62); // gamma: lift shadows
+    lum = Math.max(0, Math.min(1, (lum - 0.5) * st.contrast + 0.5));
+    if (st.invert) lum = 1 - lum;
+    if (st.style === 'blocks') { x.fillStyle = `rgb(${r|0},${g|0},${b|0})`; x.fillRect(i*cw, j*ch, cw, ch); continue; }
+    const c = RAMP[Math.min(RAMP.length - 1, Math.floor(lum * RAMP.length))];
+    if (c === ' ') continue;
+    x.fillStyle = st.style === 'color' ? `rgb(${r|0},${g|0},${b|0})` : '#f5f2ec';
+    x.fillText(c, i*cw, j*ch);
+  }
+}
+function start(src, label){
+  st.src = src; st.on = true; setRunning(true); status.textContent = label;
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(draw);
+}
+$('file').onchange = e => {
+  const f = e.target.files?.[0]; if (!f) return; stop();
+  if (/\.hei[cf]$/i.test(f.name)) { status.textContent = 'HEIC files do not play in most browsers — convert to JPG/PNG, or use an MP4/MOV video.'; return; }
+  if (f.type.startsWith('image/')) {
+    img = new Image();
+    img.onload = () => start('image', 'Showing: ' + f.name);
+    img.onerror = () => status.textContent = 'Could not read that image — try JPG/PNG/WebP.';
+    img.src = URL.createObjectURL(f); return;
+  }
+  vid.srcObject = null; vid.src = URL.createObjectURL(f);
+  vid.oncanplay = () => start('video', 'Playing: ' + f.name);
+  vid.onerror = () => status.textContent = 'Could not play that file — MP4/MOV/WebM work best.';
+  vid.play().catch(() => {});
+};
+$('cam').onclick = async () => {
+  try {
+    stop();
+    stream = await navigator.mediaDevices.getUserMedia({ video:true });
+    vid.src = ''; vid.srcObject = stream; await vid.play();
+    start('video', 'Webcam live — smile for the pixels.');
+  } catch (err) { status.textContent = 'Webcam blocked: ' + err.message + ' (webcam needs https or localhost)'; }
+};
+$('record').onclick = () => {
+  if (rec) { rec.stop(); return; }
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+  rec = new MediaRecorder(cv.captureStream(30), { mimeType:mime, videoBitsPerSecond:8_000_000 });
+  const chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = () => {
+    rec = null; $('record').textContent = 'Record video'; $('record').classList.remove('rec');
+    const a = document.createElement('a'); a.download = 'ascii-cam.webm';
+    a.href = URL.createObjectURL(new Blob(chunks, { type:'video/webm' })); a.click();
+    status.textContent = 'Saved ascii-cam.webm';
+  };
+  rec.start(); $('record').textContent = '● Stop recording'; $('record').classList.add('rec');
+  status.textContent = 'Recording… click Stop recording to save the video.';
+};
+$('save').onclick = () => { const a = document.createElement('a'); a.download = 'ascii-cam.png'; a.href = cv.toDataURL('image/png'); a.click(); };
+$('stop').onclick = stop;
+$('cols').oninput = e => { st.cols = +e.target.value; $('colsVal').textContent = e.target.value; };
+$('style').onchange = e => st.style = e.target.value;
+$('speed').oninput = e => { vid.playbackRate = +e.target.value; $('speedVal').textContent = e.target.value + '×'; };
+$('invert').onchange = e => st.invert = e.target.checked;
+</script>
+</body>
+</html>
